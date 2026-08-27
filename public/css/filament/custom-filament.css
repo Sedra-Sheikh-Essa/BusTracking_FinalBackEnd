@@ -1,0 +1,16 @@
+/* تغيير خلفية القائمة الجانبية */
+.filament-sidebar {
+    background-color: #28a745; /* أخضر */
+}
+
+/* تغيير لون الكتابة في القائمة */
+.filament-sidebar a,
+.filament-sidebar a:hover,
+.filament-sidebar a:focus {
+    color: #ffffff; /* أبيض */
+}
+
+/* تعديل أيقونات القائمة لتكون بيضاء أيضًا */
+.filament-sidebar svg {
+    color: #ffffff;
+}

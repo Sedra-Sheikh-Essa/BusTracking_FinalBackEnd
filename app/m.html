@@ -1,0 +1,98 @@
+import argparse
+import json
+import pandas as pd
+import numpy as np
+import tensorflow as tf
+import os
+
+WINDOW_SIZE = 40
+MODEL_DIR = "app/saved_models/final_lstm"
+MODEL_PATH = os.path.join(MODEL_DIR, "best_model.keras")
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--file", action="append", required=True)
+    return parser.parse_args()
+
+def load_scaler(min_path, max_path):
+    data_min = np.load(min_path)
+    data_max = np.load(max_path)
+    return data_min, data_max
+
+def scale(X, data_min, data_max):
+    return (X - data_min) / (data_max - data_min + 1e-9)
+
+def inverse_scale(y, data_min, data_max):
+    return y * (data_max - data_min + 1e-9) + data_min
+
+def load_traffic(csv_path):
+    df = pd.read_csv(csv_path)
+
+    required = ['avgSpeed', 'avgMeasuredTime', 'medianMeasuredTime',
+                'extID', 'TIMESTAMP', 'vehicleCount']
+
+    for col in required:
+        if col not in df.columns:
+            raise ValueError(f"Missing column '{col}' in file: {csv_path}")
+
+    df['TIMESTAMP'] = pd.to_datetime(df['TIMESTAMP'], errors='coerce')
+    df = df.dropna(subset=['TIMESTAMP'])
+
+    df['hour'] = df['TIMESTAMP'].dt.hour
+    df['day'] = df['TIMESTAMP'].dt.dayofweek
+    df['is_weekend'] = (df['day'] >= 5).astype(int)
+    df['rush_hour'] = df['hour'].isin([7,8,9,16,17,18]).astype(int)
+
+    df = df[['avgSpeed', 'avgMeasuredTime', 'medianMeasuredTime',
+             'extID', 'hour', 'day', 'is_weekend', 'rush_hour',
+             'vehicleCount']]
+
+    df = df.dropna()
+
+    if len(df) < WINDOW_SIZE:
+        raise ValueError(f"Not enough rows in file: {csv_path}")
+
+    return df
+
+def build_window(X):
+    return np.expand_dims(X[-WINDOW_SIZE:], axis=0)
+
+def main():
+    args = parse_args()
+
+    model = tf.keras.models.load_model(MODEL_PATH)
+
+    X_min = np.load(os.path.join(MODEL_DIR, "X_min.npy"))
+    X_max = np.load(os.path.join(MODEL_DIR, "X_max.npy"))
+    y_min = np.load(os.path.join(MODEL_DIR, "y_min.npy"))
+    y_max = np.load(os.path.join(MODEL_DIR, "y_max.npy"))
+
+    streets_output = []
+
+    for idx, csv_path in enumerate(args.file, start=1):
+        try:
+            df = load_traffic(csv_path)
+
+            X_raw = df.drop(['vehicleCount'], axis=1).values
+            X_scaled = scale(X_raw, X_min, X_max)
+
+            window = build_window(X_scaled)
+
+            pred_scaled = model.predict(window, verbose=0)[0][0]
+            vehicle_pred = float(inverse_scale(pred_scaled, y_min, y_max))
+
+            streets_output.append({
+                "street_id": idx,
+                "vehicleCount": vehicle_pred
+            })
+
+        except Exception as e:
+            streets_output.append({
+                "street_id": idx,
+                "error": str(e)
+            })
+
+    print(json.dumps({"streets": streets_output}, ensure_ascii=False))
+
+if __name__ == "__main__":
+    main()
